@@ -6,6 +6,7 @@ import android.text.TextUtils;
 import androidx.annotation.Nullable;
 
 import java.util.List;
+import java.util.HashMap;
 import java.util.Map;
 import java.util.Objects;
 
@@ -37,6 +38,12 @@ public class SpoofVideoStreamsPatch {
 
     @Nullable
     private static volatile AppLanguage languageOverride;
+
+    /**
+     * Headers of the most recent request made by the app, used for on demand fetches.
+     */
+    @Nullable
+    private static volatile Map<String, String> lastRequestHeaders;
 
     private static volatile ClientType preferredClient = ClientType.ANDROID_REEL_NO_AUTH;
 
@@ -220,6 +227,12 @@ public class SpoofVideoStreamsPatch {
     public static void fetchStreams(String url, Map<String, String> requestHeaders) {
         if (SPOOF_STREAMING_DATA) {
             try {
+                // Remember the session headers (visitor id) of the most recent request,
+                // so streams can be fetched later for a video that never had a player request.
+                if (requestHeaders != null && requestHeaders.containsKey("X-Goog-Visitor-Id")) {
+                    lastRequestHeaders = new HashMap<>(requestHeaders);
+                }
+
                 Uri uri = Uri.parse(url);
                 String path = uri.getPath();
                 if (path == null || !path.contains("player")) {
@@ -259,6 +272,20 @@ public class SpoofVideoStreamsPatch {
         if (SPOOF_STREAMING_DATA) {
             try {
                 StreamingDataRequest request = StreamingDataRequest.getRequestForVideoId(videoId);
+                if (request == null) {
+                    // In some app versions not every video has a player request (such as some Shorts),
+                    // and then the app plays its own streams, which cannot be played.
+                    // Fetch the streams now. This hook is called off the main thread.
+                    Map<String, String> headers = lastRequestHeaders;
+                    if (headers != null && !Utils.isCurrentlyOnMainThread()) {
+                        Logger.printInfo(() -> "No player request for this video, fetching streams on demand");
+                        StreamingDataRequest.fetchRequest(videoId, headers);
+                        request = StreamingDataRequest.getRequestForVideoId(videoId);
+                    } else {
+                        Logger.printInfo(() -> "No player request for this video, and no headers to fetch with");
+                    }
+                }
+
                 if (request != null) {
                     // This hook is always called off the main thread,
                     // but this can later be called for the same video id from the main thread.
