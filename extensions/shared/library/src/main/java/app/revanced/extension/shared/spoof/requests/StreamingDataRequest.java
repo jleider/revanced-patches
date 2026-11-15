@@ -13,6 +13,7 @@ import java.io.InputStream;
 import java.net.HttpURLConnection;
 import java.net.SocketTimeoutException;
 import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.HashSet;
@@ -48,6 +49,13 @@ public class StreamingDataRequest {
 
     private static volatile ClientType[] clientOrderToUse = ClientType.values();
 
+    /**
+     * Clients that returned an unusable response twice in a row are skipped for 5 minutes,
+     * so each video does not repeat requests that are known to fail.
+     */
+    private static final ClientCooldown<ClientType> clientCooldown =
+            new ClientCooldown<>(2, 5 * 60 * 1000);
+
     private static volatile boolean preferMultipleAvcQualities;
 
     public static void setClientOrderToUse(List<ClientType> availableClients,
@@ -72,6 +80,8 @@ public class StreamingDataRequest {
             }
         }
 
+        clientCooldown.clear();
+
         Logger.printDebug(() -> "Available spoof clients: " + Arrays.toString(clientOrderToUse));
     }
 
@@ -87,6 +97,11 @@ public class StreamingDataRequest {
      * TCP connection and HTTP read timeout.
      */
     private static final int HTTP_TIMEOUT_MILLISECONDS = 10 * 1000;
+
+    /**
+     * Timeout for the stream URL probe. Kept short: it runs once per client, per video.
+     */
+    private static final int STREAM_PROBE_TIMEOUT_MILLISECONDS = 3 * 1000;
 
     /**
      * Any arbitrarily large value, but must be at least twice {@link #HTTP_TIMEOUT_MILLISECONDS}
@@ -225,27 +240,64 @@ public class StreamingDataRequest {
 
     private static byte[] fetch(String videoId, Map<String, String> playerHeaders) {
         final boolean debugEnabled = BaseSettings.DEBUG.get();
+        final ClientType[] clients = clientOrderToUse;
+        final long now = System.currentTimeMillis();
 
-        // Retry with different client if empty response body is received.
-        int i = 0;
-        for (ClientType clientType : clientOrderToUse) {
-            // Show an error if the last client type fails, or if debug is enabled then show for all attempts.
-            final boolean showErrorToast = (++i == clientOrderToUse.length) || debugEnabled;
-
-            HttpURLConnection connection = send(clientType, videoId, playerHeaders, showErrorToast);
-            if (connection != null) {
-                byte[] playerResponseBuffer = buildPlayerResponseBuffer(clientType, connection);
-                if (playerResponseBuffer != null) {
-                    lastSpoofedClientType = clientType;
-
-                    return playerResponseBuffer;
-                }
+        // First try the clients that are not on cooldown, in order.
+        List<ClientType> onCooldown = new ArrayList<>();
+        for (int i = 0; i < clients.length; i++) {
+            ClientType clientType = clients[i];
+            if (clientCooldown.shouldSkip(clientType, now)) {
+                onCooldown.add(clientType);
+                continue;
             }
+            // Show an error if the last client type fails, or if debug is enabled then show for all attempts.
+            final boolean isLast = (i == clients.length - 1) && onCooldown.isEmpty();
+            byte[] buffer = fetchWithClient(clientType, videoId, playerHeaders, isLast || debugEnabled);
+            if (buffer != null) return buffer;
+        }
+
+        // Nothing else worked. A cooldown must never be the reason playback fails,
+        // so try the clients that were skipped.
+        for (int i = 0; i < onCooldown.size(); i++) {
+            ClientType clientType = onCooldown.get(i);
+            Logger.printInfo(() -> "Retrying spoof client that was on cooldown: " + clientType);
+            final boolean isLast = i == onCooldown.size() - 1;
+            byte[] buffer = fetchWithClient(clientType, videoId, playerHeaders, isLast || debugEnabled);
+            if (buffer != null) return buffer;
         }
 
         lastSpoofedClientType = null;
         handleConnectionError("Could not fetch any client streams", null, true);
         return null;
+    }
+
+    /**
+     * @return The player response of the client, or null if the client cannot be used for this video.
+     */
+    @Nullable
+    private static byte[] fetchWithClient(ClientType clientType, String videoId,
+                                          Map<String, String> playerHeaders, boolean showErrorToast) {
+        HttpURLConnection connection = send(clientType, videoId, playerHeaders, showErrorToast);
+        if (connection == null) {
+            // Network error or the client needs a login. Says nothing about the client itself,
+            // so this does not count towards the cooldown.
+            Logger.printInfo(() -> "Spoof client skipped (no response): " + clientType);
+            return null;
+        }
+
+        byte[] playerResponseBuffer = buildPlayerResponseBuffer(clientType, connection);
+        if (playerResponseBuffer == null) {
+            clientCooldown.recordFailure(clientType, System.currentTimeMillis());
+            Logger.printInfo(() -> "Spoof client rejected: " + clientType);
+            return null;
+        }
+
+        clientCooldown.recordSuccess(clientType);
+        lastSpoofedClientType = clientType;
+        Logger.printInfo(() -> "Spoof client used: " + clientType
+                + " multiAudio: " + clientType.supportsMultiAudioTracks);
+        return playerResponseBuffer;
     }
 
     @Nullable
@@ -255,6 +307,7 @@ public class StreamingDataRequest {
         // but empty response body does.
         if (connection.getContentLength() == 0) {
             handleDebugToast("Debug: Ignoring empty spoof stream client (%s)", clientType);
+            Logger.printInfo(() -> "Spoof client " + clientType + " returned empty body");
             return null;
         }
 
@@ -266,6 +319,8 @@ public class StreamingDataRequest {
             var playabilityStatus = playerResponse.getPlayabilityStatus();
             if (playabilityStatus.getStatus() != PlayerResponseOuterClass.Status.OK) {
                 handleDebugToast("Debug: Ignoring unplayable video (%s)", clientType);
+                Logger.printInfo(() -> "Spoof client " + clientType + " unplayable: status="
+                        + playabilityStatus.getStatus() + " reason=" + playabilityStatus.getReason());
                 String reason = playabilityStatus.getReason();
                 if (isNotEmpty(reason)) {
                     Logger.printDebug(() -> String.format("Debug: Ignoring unplayable video (%s), reason: %s", clientType, reason));
@@ -277,6 +332,7 @@ public class StreamingDataRequest {
             PlayerResponse.Builder responseBuilder = playerResponse.toBuilder();
             if (!playerResponse.hasStreamingData()) {
                 handleDebugToast("Debug: Ignoring empty streaming data (%s)", clientType);
+                Logger.printInfo(() -> "Spoof client " + clientType + " returned no streamingData");
                 return null;
             }
 
@@ -287,6 +343,24 @@ public class StreamingDataRequest {
             StreamingData streamingData = playerResponse.getStreamingData();
             if (streamingData.getAdaptiveFormatsCount() == 0) {
                 handleDebugToast("Debug: Ignoring empty adaptiveFormat (%s)", clientType);
+                Logger.printInfo(() -> "Spoof client " + clientType + " returned no adaptiveFormats");
+                return null;
+            }
+
+            // The client can return OK with formats, but the stream host can still reject the URLs
+            // (403 / missing PoToken). Skip such a client so the next one in the chain is tried.
+            String probeUrl = firstStreamUrl(streamingData);
+            if (probeUrl == null) {
+                // No format has a direct URL (cipher or SABR only). The player cannot load these
+                // and fails with an invalid URL error, so try the next client instead.
+                Logger.printInfo(() -> "Spoof client " + clientType + " has no direct stream URLs ("
+                        + streamingData.getAdaptiveFormatsCount() + " adaptive formats)");
+                return null;
+            }
+            if (StreamUrlProbe.shouldSkipClient(
+                    probeUrl, clientType.userAgent, STREAM_PROBE_TIMEOUT_MILLISECONDS)) {
+                handleDebugToast("Debug: Ignoring client with rejected stream URLs (%s)", clientType);
+                Logger.printInfo(() -> "Spoof client " + clientType + " stream URL rejected by probe");
                 return null;
             }
 
@@ -337,6 +411,18 @@ public class StreamingDataRequest {
 
         Logger.printDebug(() -> "Using AVC quality ladder: " + avcQualities);
         return builder.build();
+    }
+
+    /**
+     * @return The first direct stream URL, or null if none is available (e.g. only signatureCipher formats).
+     */
+    @Nullable
+    private static String firstStreamUrl(StreamingData streamingData) {
+        for (var format : streamingData.getAdaptiveFormatsList()) {
+            String url = format.getUrl();
+            if (isNotEmpty(url)) return url;
+        }
+        return null;
     }
 
     public boolean fetchCompleted() {
