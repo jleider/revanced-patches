@@ -28,6 +28,7 @@ public final class ChangeStartPagePatch {
          */
         ALL_SUBSCRIPTIONS("FEchannels", TRUE),
         BROWSE("FEguide_builder", TRUE),
+        DOWNLOADS("FEdownloads", TRUE),
         EXPLORE("FEexplore", TRUE),
         HISTORY("FEhistory", TRUE),
         LIBRARY("FElibrary", TRUE),
