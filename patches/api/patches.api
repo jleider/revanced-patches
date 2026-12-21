@@ -445,6 +445,10 @@ public final class app/revanced/patches/microsoft/officelens/misc/onedrive/HideO
 	public static final fun getHideOneDriveMigrationPatch ()Lapp/revanced/patcher/patch/Patch;
 }
 
+public final class app/revanced/patches/mifitness/misc/calendar/EnableCalendarSyncPatchKt {
+	public static final fun getEnableCalendarSyncPatch ()Lapp/revanced/patcher/patch/Patch;
+}
+
 public final class app/revanced/patches/mifitness/misc/locale/ForceEnglishLocalePatchKt {
 	public static final fun getForceEnglishLocalePatch ()Lapp/revanced/patcher/patch/Patch;
 }
