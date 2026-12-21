@@ -20,7 +20,10 @@ public final class CustomNetworkInterceptorPatch implements Interceptor {
             "HomeTimeline",
             "ConversationTimeline",
             "UserTweets", // Old user timeline
-            "UserProfileOriginalsTimeline" // New user timeline
+            "UserProfileOriginalsTimeline", // New user timeline
+            "SearchTimeline",
+            "ImmersiveViewer", // Video tab
+            "TimelineById" // Explore, lists and other timelines
     );
 
     @Override
@@ -39,6 +42,9 @@ public final class CustomNetworkInterceptorPatch implements Interceptor {
         if (!isTargetUrl) {
             return chain.proceed(request);
         }
+
+        // Only gzip can be decompressed here.
+        request = request.newBuilder().header("Accept-Encoding", "gzip").build();
 
         Response response;
         try {
