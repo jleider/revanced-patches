@@ -2,7 +2,9 @@ package app.revanced.patches.instagram.hide.explore
 
 import app.revanced.patcher.extensions.getInstruction
 import app.revanced.patcher.extensions.replaceInstruction
+import app.revanced.patcher.extensions.string
 import app.revanced.patcher.patch.bytecodePatch
+import app.revanced.util.indexOfFirstInstruction
 import com.android.tools.smali.dexlib2.iface.instruction.OneRegisterInstruction
 
 @Suppress("unused")
@@ -14,12 +16,15 @@ val hideExploreFeedPatch = bytecodePatch(
     compatibleWith("com.instagram.android")
 
     apply {
-        val match = exploreResponseJsonParserMethodMatch
         exploreResponseJsonParserMethod.apply {
-            val moveResultIndex = match[2]
-            val targetStringRegister = getInstruction<OneRegisterInstruction>(moveResultIndex).registerA
+            // Newer versions compare the "sectional_items" key against a plain string constant.
+            val sectionalItemsIndex = indexOfFirstInstruction { string == "sectional_items" }
 
-            replaceInstruction(moveResultIndex, "const-string v$targetStringRegister, \"BOGUS\"")
+            // Older versions (v435+) obtain the key through an obfuscated string lookup.
+            val targetIndex = if (sectionalItemsIndex >= 0) sectionalItemsIndex else exploreResponseJsonParserMethodMatch[2]
+            val targetStringRegister = getInstruction<OneRegisterInstruction>(targetIndex).registerA
+
+            replaceInstruction(targetIndex, "const-string v$targetStringRegister, \"BOGUS\"")
         }
     }
 }
