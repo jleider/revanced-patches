@@ -19,7 +19,7 @@ public final class JsonParser {
     private JsonParser() {}
 
     public void hidePromotedMetadata(@NotNull JSONObject json) {
-        handleTimeline(json, entry -> removeMatchingItems(entry, this::matchesPromotedEntryId));
+        handleTimeline(json, entry -> removeMatchingItems(entry, item -> matchesPromotedEntryId(item) || hasAdContent(item)));
     }
 
     public void hideRecommendedUsers(@NotNull JSONObject json) {
@@ -31,7 +31,10 @@ public final class JsonParser {
         if (instructions == null) return;
 
         forEach(instructions, instruction -> {
-            JSONArray entries = instruction.optJSONArray("entries");
+            // TimelineAddToModule holds its items in "module_items".
+            JSONArray entries = instruction.has("entries")
+                    ? instruction.optJSONArray("entries")
+                    : instruction.optJSONArray("module_items");
             if (entries == null) return;
 
             List<Integer> entryRemoveIndex = new ArrayList<>();
@@ -71,6 +74,17 @@ public final class JsonParser {
     private boolean matchesPromotedEntryId(@NotNull JSONObject json) {
         String entryId = json.optString("entryId", json.optString("entry_id"));
         return entryId.contains("promoted-tweet");
+    }
+
+    private boolean hasAdContent(@NotNull JSONObject json) {
+        // Entries hold their item in "content", module items in "item".
+        JSONObject item = json.optJSONObject("content");
+        if (item == null) item = json.optJSONObject("item");
+        JSONObject content = item == null ? null : item.optJSONObject("content");
+        return content != null
+                && ("TimelineRtbImageAd".equals(content.optString("__typename"))
+                || "SSPAd".equals(content.optString("eventSummaryDisplayType"))
+                || !content.isNull("promoted_metadata"));
     }
 
     private boolean matchesWhoToFollowEntryId(@NotNull JSONObject json) {
