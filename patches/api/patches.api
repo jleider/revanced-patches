@@ -1564,6 +1564,10 @@ public final class app/revanced/patches/twitter/interaction/downloads/UnlockDown
 	public static final fun getUnlockDownloadsPatch ()Lapp/revanced/patcher/patch/Patch;
 }
 
+public final class app/revanced/patches/twitter/layout/video/swipe/DisableVideoSwipePatchKt {
+	public static final fun getDisableVideoSwipePatch ()Lapp/revanced/patcher/patch/Patch;
+}
+
 public final class app/revanced/patches/twitter/layout/viewcount/HideViewCountPatchKt {
 	public static final fun getHideViewCountPatch ()Lapp/revanced/patcher/patch/Patch;
 }
@@ -1603,6 +1607,10 @@ public final class app/revanced/patches/twitter/misc/links/ChangeLinkSharingDoma
 
 public final class app/revanced/patches/twitter/misc/links/SanitizeSharingLinksPatchKt {
 	public static final fun getSanitizeSharingLinksPatch ()Lapp/revanced/patcher/patch/Patch;
+}
+
+public final class app/revanced/patches/twitter/misc/settings/SettingsPatchKt {
+	public static final fun getSettingsPatch ()Lapp/revanced/patcher/patch/Patch;
 }
 
 public final class app/revanced/patches/viber/ads/HideAdsPatchKt {
