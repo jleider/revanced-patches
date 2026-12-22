@@ -7,7 +7,6 @@ import java.net.Inet4Address;
 import java.net.Inet6Address;
 import java.net.InetAddress;
 import java.net.Proxy;
-import java.net.URI;
 import java.net.UnknownHostException;
 import java.net.UnknownServiceException;
 import java.nio.charset.StandardCharsets;
@@ -244,7 +243,7 @@ public final class FixLinkPreviewsPatch implements Interceptor {
             return preview(chain, request);
         } catch (RuntimeException ex) {
             // OkHttp rethrows non-IOExceptions from enqueued calls on its dispatcher thread, which
-            // would kill the app (e.g. OkHttp rejecting an og:image URL that java.net.URI accepted).
+            // would kill the app (e.g. OkHttp rejecting an og:image URL).
             throw new IOException("Preview failed", ex);
         }
     }
@@ -371,23 +370,12 @@ public final class FixLinkPreviewsPatch implements Interceptor {
         if (value.startsWith("gfycat-") || value.startsWith("redgifs-")) {
             return null;
         }
-        if (!value.startsWith("https://") && !value.startsWith("http://")) {
-            return null;
-        }
-        String host = host(value);
-        if (host == null || host.equals("gfycat.com") || host.endsWith(".gfycat.com")) {
+        // Only http(s) URLs parse.
+        HttpUrl url = HttpUrl.parse(value);
+        if (url == null || url.host().equals("gfycat.com") || url.host().endsWith(".gfycat.com")) {
             return null;
         }
         return value;
-    }
-
-    private static String host(String url) {
-        try {
-            String host = new URI(url.replace(" ", "%20")).getHost();
-            return host == null ? null : host.toLowerCase(Locale.ROOT);
-        } catch (Exception e) {
-            return null;
-        }
     }
 
     private static Request.Builder get(String url) {
@@ -483,12 +471,10 @@ public final class FixLinkPreviewsPatch implements Interceptor {
         if (image == null) {
             return null;
         }
-        try {
-            String resolved = URI.create(base).resolve(image.replace(" ", "%20")).toString();
-            return resolved.startsWith("https://") || resolved.startsWith("http://") ? resolved : null;
-        } catch (Exception e) {
-            return null;
-        }
+        HttpUrl page = HttpUrl.parse(base);
+        // Only http(s) URLs resolve.
+        HttpUrl resolved = page == null ? null : page.resolve(image);
+        return resolved == null ? null : resolved.toString();
     }
 
     private static String unescape(String s) {

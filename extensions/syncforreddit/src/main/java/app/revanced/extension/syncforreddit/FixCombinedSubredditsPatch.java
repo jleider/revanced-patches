@@ -1,8 +1,7 @@
 package app.revanced.extension.syncforreddit;
 
-import java.util.Locale;
-
 import app.revanced.extension.shared.Logger;
+import okhttp3.HttpUrl;
 
 /**
  * oauth.reddit.com/r/a+b/hot now answers 301 -> https://www.reddit.com/ (the homepage, an HTML
@@ -18,28 +17,15 @@ public final class FixCombinedSubredditsPatch {
     /** Injection point. */
     public static String fixUrl(String url) {
         try {
-            if (url == null) {
+            HttpUrl parsed = url == null ? null : HttpUrl.parse(url);
+            if (parsed == null || !(parsed.host().equals("reddit.com") || parsed.host().endsWith(".reddit.com"))) {
                 return url;
             }
-            int scheme = url.indexOf("://");
-            if (scheme < 0) {
-                return url;
-            }
-            int pathStart = url.indexOf('/', scheme + 3);
-            if (pathStart < 0) {
-                return url;
-            }
-            String host = url.substring(scheme + 3, pathStart).toLowerCase(Locale.ROOT);
-            if (!(host.equals("reddit.com") || host.endsWith(".reddit.com"))) {
-                return url;
-            }
-            int queryStart = url.indexOf('?', pathStart);
-            int pathEnd = queryStart < 0 ? url.length() : queryStart;
-            String path = url.substring(pathStart, pathEnd);
+            String path = parsed.encodedPath();
             if (path.indexOf('+') < 0) {
                 return url;
             }
-            return url.substring(0, pathStart) + path.replace("+", "%2B") + url.substring(pathEnd);
+            return parsed.newBuilder().encodedPath(path.replace("+", "%2B")).build().toString();
         } catch (Exception ex) {
             Logger.printException(() -> "Could not rewrite the combined subreddit URL", ex);
             return url;

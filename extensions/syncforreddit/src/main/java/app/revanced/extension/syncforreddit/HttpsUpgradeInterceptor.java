@@ -8,7 +8,6 @@ import java.net.UnknownServiceException;
 import java.util.Collections;
 import java.util.HashSet;
 import java.util.List;
-import java.util.Locale;
 import java.util.Set;
 import java.util.concurrent.TimeUnit;
 
@@ -54,26 +53,15 @@ public final class HttpsUpgradeInterceptor implements Interceptor {
     }
 
     /** The https:// form of a plain http URL on the default port, or null if it shouldn't be upgraded. */
-    static String upgrade(String url, String host, int port) {
-        if (url == null || host == null || !url.regionMatches(true, 0, "http://", 0, 7)) {
-            return null;
-        }
+    static HttpUrl upgrade(HttpUrl url) {
         // Services on explicit nonstandard ports may have different TLS settings.
-        if (port != 80 || !upgradableHost(host)) {
+        if (url.isHttps() || url.port() != 80 || !upgradableHost(url.host())) {
             return null;
         }
-        String rest = url.substring(7);
-        // Drop an explicit ":80" so the https URL uses 443.
-        int slash = rest.indexOf('/');
-        String authority = slash < 0 ? rest : rest.substring(0, slash);
-        if (authority.endsWith(":80")) {
-            rest = authority.substring(0, authority.length() - 3) + (slash < 0 ? "" : rest.substring(slash));
-        }
-        return "https://" + rest;
+        return url.newBuilder().scheme("https").port(443).build();
     }
 
     static boolean upgradableHost(String host) {
-        host = host.toLowerCase(Locale.ROOT);
         if (host.equals("localhost") || host.endsWith(".localhost") || host.endsWith(".local")
                 || host.endsWith(".invalid") || host.endsWith(".test")) {
             return false;
@@ -106,13 +94,9 @@ public final class HttpsUpgradeInterceptor implements Interceptor {
     public Response intercept(Chain chain) throws IOException {
         Request request = chain.request();
         HttpUrl url = request.url();
-        if (url.isHttps()) {
-            return chain.proceed(request);
-        }
         String host = url.host();
-        String https = upgrade(url.toString(), host, url.port());
-        HttpUrl upgraded = https == null ? null : HttpUrl.parse(https);
-        if (upgraded == null || HTTP_ONLY.contains(host.toLowerCase(Locale.ROOT))) {
+        HttpUrl upgraded = upgrade(url);
+        if (upgraded == null || HTTP_ONLY.contains(host)) {
             return chain.proceed(request);
         }
         try {
@@ -123,7 +107,7 @@ public final class HttpsUpgradeInterceptor implements Interceptor {
             if (chain.call().isCanceled() || !httpsUnavailable(e, request.method())) {
                 throw e;
             }
-            if (HTTP_ONLY.add(host.toLowerCase(Locale.ROOT))) {
+            if (HTTP_ONLY.add(host)) {
                 Logger.printDebug(() -> "HTTPS is unavailable for " + host + ". Using HTTP for this session.");
             }
             return chain.proceed(request);

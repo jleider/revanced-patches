@@ -12,13 +12,13 @@ import java.util.ArrayList;
 import java.util.Iterator;
 import java.util.LinkedHashMap;
 import java.util.List;
-import java.util.Locale;
 import java.util.Map;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 import app.revanced.extension.shared.Logger;
 import app.revanced.extension.shared.Utils;
+import okhttp3.HttpUrl;
 
 /**
  * Sync opened Tumblr posts through api.tumblr.com/v2 with a built-in API key that Tumblr revoked.
@@ -78,30 +78,27 @@ public final class FixTumblrPatch {
 
     /** Extracts the blog and post ID from either Tumblr permalink format. */
     private static PostReference parsePostReference(String url) {
-        if (url == null) {
+        HttpUrl parsed = url == null ? null : HttpUrl.parse(url);
+        if (parsed == null) {
             return null;
         }
-        Matcher matcher = Pattern.compile("(?i)^https?://([^/?#]+)/([^?#]*)").matcher(url.trim());
-        if (!matcher.find()) {
-            return null;
-        }
-        String host = matcher.group(1).toLowerCase(Locale.ROOT);
-        String[] segments = matcher.group(2).split("/");
+        String host = parsed.host();
+        List<String> segments = parsed.pathSegments();
         String blog = null;
         String id = null;
         if (host.equals("tumblr.com") || host.equals("www.tumblr.com")) {
-            if (segments.length >= 2 && !segments[0].equals("blog")) {
-                blog = segments[0];
-                id = segments[1];
-            } else if (segments.length >= 4 && segments[0].equals("blog") && segments[1].equals("view")) {
-                blog = segments[2];
-                id = segments[3];
+            if (segments.size() >= 2 && !segments.get(0).equals("blog")) {
+                blog = segments.get(0);
+                id = segments.get(1);
+            } else if (segments.size() >= 4 && segments.get(0).equals("blog") && segments.get(1).equals("view")) {
+                blog = segments.get(2);
+                id = segments.get(3);
             }
         } else if (host.endsWith(".tumblr.com")) {
             blog = host.substring(0, host.length() - ".tumblr.com".length());
-            for (int i = 0; i + 1 < segments.length; i++) {
-                if (segments[i].equals("post")) {
-                    id = segments[i + 1];
+            for (int i = 0; i + 1 < segments.size(); i++) {
+                if (segments.get(i).equals("post")) {
+                    id = segments.get(i + 1);
                     break;
                 }
             }
@@ -233,17 +230,28 @@ public final class FixTumblrPatch {
         return largest == null ? null : new ImageSizes(largest, largestWidth, smallest, smallestWidth);
     }
 
+    /** Extracts the blog and post ID from a URL built by {@link #apiUrl}. */
+    private static PostReference parseApiUrl(String url) {
+        HttpUrl parsed = HttpUrl.parse(url);
+        if (parsed == null || !parsed.host().endsWith(".tumblr.com")) {
+            return null;
+        }
+        String blog = parsed.host().substring(0, parsed.host().length() - ".tumblr.com".length());
+        String id = parsed.queryParameter("id");
+        return id == null ? null : new PostReference(blog, id);
+    }
+
     private static void openInBrowser(String requestUrl) {
         try {
-            Matcher matcher = Pattern.compile("^https://([^.]+)\\.tumblr\\.com/api/read/json\\?id=(\\d+)").matcher(requestUrl);
-            if (!matcher.find()) {
+            PostReference post = parseApiUrl(requestUrl);
+            if (post == null) {
                 return;
             }
             Context context = Utils.getContext();
             if (context == null) {
                 return;
             }
-            context.startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse("https://www.tumblr.com/" + matcher.group(1) + "/" + matcher.group(2)))
+            context.startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse("https://www.tumblr.com/" + post.blog + "/" + post.id))
                     .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
         } catch (Throwable ex) {
             // Sync still reports the parse error when the browser cannot be opened.

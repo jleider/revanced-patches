@@ -15,6 +15,7 @@ import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 import app.revanced.extension.shared.Logger;
+import okhttp3.HttpUrl;
 
 /**
  * Reddit removed r/random and r/randnsfw (404). Fetch a pool of subreddits instead and hand
@@ -26,20 +27,26 @@ public final class FixRandomSubredditPatch {
     private static final String NSFW =
             "https://oauth.reddit.com/subreddits/search.json?q=nsfw&include_over_18=on&limit=100&revanced_random=nsfw";
     private static final Random RANDOM = new Random();
-    /** A link to r/random, r/randnsfw or Sync's own r/random_nsfw; group 1 is the name. */
-    private static final Pattern RANDOM_LINK = Pattern.compile(
-            "(?i)^(?:https?://(?:[a-z0-9-]+\\.)?reddit\\.com)?/?r/(random|randnsfw|random_nsfw)/?(?:[?#].*)?$");
+    /** Resolves the relative subreddit links Sync also accepts, such as /r/random. */
+    private static final HttpUrl REDDIT = HttpUrl.parse("https://www.reddit.com/");
+    /** The path of r/random, r/randnsfw or Sync's own r/random_nsfw; group 1 is the name. */
+    private static final Pattern RANDOM_PATH = Pattern.compile("(?i)^/r/(random|randnsfw|random_nsfw)/?$");
 
     private FixRandomSubredditPatch() {
+    }
+
+    private static boolean isRedditHost(HttpUrl url) {
+        return url.host().equals("reddit.com") || url.host().endsWith(".reddit.com");
     }
 
     /** Injection point. */
     public static String rewriteUrl(String url) {
         try {
-            if (url == null || !url.contains("reddit.com/")) {
+            HttpUrl parsed = url == null ? null : HttpUrl.parse(url);
+            if (parsed == null || !isRedditHost(parsed)) {
                 return url;
             }
-            String path = url.split("\\?", 2)[0];
+            String path = parsed.encodedPath();
             if (path.endsWith("/r/random.json")) {
                 return SFW;
             }
@@ -92,10 +99,11 @@ public final class FixRandomSubredditPatch {
 
     /** The random subreddit a link points to ("random" or "random_nsfw"), or null. */
     static String randomName(String link) {
-        if (link == null) {
+        HttpUrl url = link == null ? null : REDDIT.resolve(link);
+        if (url == null || !isRedditHost(url)) {
             return null;
         }
-        Matcher m = RANDOM_LINK.matcher(link.trim());
+        Matcher m = RANDOM_PATH.matcher(url.encodedPath());
         if (!m.find()) {
             return null;
         }

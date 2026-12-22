@@ -3,6 +3,14 @@
 Notes for offering the Sync for Reddit work to ReVanced. Researched November 2026 from the public GitLab
 project, its merge-request history and `CONTRIBUTING.md`; re-check before submitting, since this drifts.
 
+## Status (2026-12-22)
+
+- !7011 (telemetry) and !7012 (galleries, comments) are merged.
+- !7009 (core fixes): rebased on `dev`; URLs are parsed with `HttpUrl` as requested.
+- !7010 (YouTube player): rebased on `dev`; the maintainer asked whether YouTube's player service only moved. It
+  didn't; see "YouTube's native player service is gone" in the skill.
+- Follow-up to !7012: the suggested `instructions()` matcher and `methodReference` refactor.
+
 ## Where and how
 
 - Upstream is **GitLab**: <https://gitlab.com/ReVanced/revanced-patches> (the GitHub repo was taken down by a

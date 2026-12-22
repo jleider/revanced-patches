@@ -99,6 +99,8 @@ public final class ExtensionHarness {
         eq(FixCombinedSubredditsPatch.fixUrl(o + "r/a+b#frag"), o + "r/a%2Bb#frag", "multisub: fragment kept");
         eq(FixCombinedSubredditsPatch.fixUrl(null), null, "multisub: null");
         eq(FixCombinedSubredditsPatch.fixUrl("https://ssl.reddit.com/api/v1/access_token"), "https://ssl.reddit.com/api/v1/access_token", "multisub: token endpoint untouched");
+        eq(FixCombinedSubredditsPatch.fixUrl(o + "r/a%2Bb/hot.json"), o + "r/a%2Bb/hot.json", "multisub: already encoded, not double-encoded");
+        eq(FixCombinedSubredditsPatch.fixUrl("https://reddit.com@evil.example/r/a+b"), "https://reddit.com@evil.example/r/a+b", "multisub: userinfo is not the host");
     }
 
     static void otherDiscussions() {
@@ -135,6 +137,8 @@ public final class ExtensionHarness {
         eq(FixRandomSubredditPatch.randomName("https://www.reddit.com/r/randomthoughts"), null, "random link: r/randomthoughts is a real subreddit");
         eq(FixRandomSubredditPatch.randomName("https://www.reddit.com/r/random/comments/abc/x"), null, "random link: post links untouched");
         eq(FixRandomSubredditPatch.randomName("https://reddit.com.evil.example/r/random"), null, "random link: lookalike host");
+        eq(FixRandomSubredditPatch.randomName("r/random"), "random", "random link: relative without a slash");
+        eq(FixRandomSubredditPatch.randomName("mailto:r/random"), null, "random link: non-http scheme");
         check(!FixRandomSubredditPatch.isListableSubredditLink(true, "https://www.reddit.com/r/random"), "random link: not opened as a listing");
         check(FixRandomSubredditPatch.isListableSubredditLink(true, "https://www.reddit.com/r/android"), "random link: other subreddits still listings");
         check(!FixRandomSubredditPatch.isListableSubredditLink(false, "https://www.reddit.com/r/android"), "random link: non-subreddit links unchanged");
@@ -233,6 +237,8 @@ public final class ExtensionHarness {
         eq(FixLinkPreviewsPatch.pageFor("https://gfycat.com/x"), null, "preview: gfycat page dead");
         eq(FixLinkPreviewsPatch.pageFor("file:///etc/passwd"), null, "preview: non-http rejected");
         eq(FixLinkPreviewsPatch.pageFor("https://tenor.com/view/x-1"), "https://tenor.com/view/x-1", "preview: tenor page");
+        eq(FixLinkPreviewsPatch.pageFor("https://example.com/a b|c"), "https://example.com/a b|c", "preview: link with unescaped characters accepted");
+        eq(FixLinkPreviewsPatch.resolve("https://example.com/a|b", "/img/c d.png"), "https://example.com/img/c%20d.png", "preview: unescaped characters resolved");
         // Cache: found entries live 6h, misses 15 min, and failures can be forgotten.
         FixLinkPreviewsPatch.remember("https://p/1", "https://i/1.jpg", 0);
         eq(FixLinkPreviewsPatch.cached("https://p/1", 60_000), "https://i/1.jpg", "preview cache: hit");
@@ -413,6 +419,7 @@ public final class ExtensionHarness {
         String api = FixTumblrPatch.apiUrl("https://staff.tumblr.com/post/811987751056605184/x");
         check(api.startsWith("https://staff.tumblr.com/api/read/json?id=811987751056605184&"), "tumblr: v1 URL " + api);
         eq(FixTumblrPatch.apiUrl("https://example.com/x"), "https://example.com/x", "tumblr: unparseable URL unchanged");
+        eq(FixTumblrPatch.apiUrl("https://staff.tumblr.com"), "https://staff.tumblr.com", "tumblr: blog home unchanged");
         String images = new String(java.nio.file.Files.readAllBytes(java.nio.file.Paths.get(fixtures, "tumblr_v1_images.js")), "UTF-8");
         org.json.JSONArray photos = tumblrPhotos(images, api);
         check(photos.length() > 0, "tumblr: images found in the post body");
@@ -459,15 +466,23 @@ public final class ExtensionHarness {
         eq(FixRedditVideoPatch.videoSource(null), null, "video: null");
     }
 
+    static String httpsForm(String url) {
+        okhttp3.HttpUrl upgraded = HttpsUpgradeInterceptor.upgrade(okhttp3.HttpUrl.parse(url));
+        return upgraded == null ? null : upgraded.toString();
+    }
+
     static void httpsUpgrade() throws Exception {
-        eq(HttpsUpgradeInterceptor.upgrade("http://i.imgur.com/a.gif?x=1", "i.imgur.com", 80), "https://i.imgur.com/a.gif?x=1", "https: plain upgrade");
-        eq(HttpsUpgradeInterceptor.upgrade("http://example.com:80/a", "example.com", 80), "https://example.com/a", "https: explicit :80 dropped");
-        eq(HttpsUpgradeInterceptor.upgrade("http://example.com", "example.com", 80), "https://example.com", "https: no path");
-        eq(HttpsUpgradeInterceptor.upgrade("http://example.com:8080/a", "example.com", 8080), null, "https: odd port left alone");
-        eq(HttpsUpgradeInterceptor.upgrade("http://192.168.1.10/a", "192.168.1.10", 80), null, "https: IP literal left alone");
-        eq(HttpsUpgradeInterceptor.upgrade("http://printer.local/a", "printer.local", 80), null, "https: .local left alone");
-        eq(HttpsUpgradeInterceptor.upgrade("http://localhost/a", "localhost", 80), null, "https: localhost left alone");
-        eq(HttpsUpgradeInterceptor.upgrade("https://example.com/a", "example.com", 443), null, "https: already https");
+        eq(httpsForm("http://i.imgur.com/a.gif?x=1"), "https://i.imgur.com/a.gif?x=1", "https: plain upgrade");
+        eq(httpsForm("http://example.com:80/a"), "https://example.com/a", "https: explicit :80 dropped");
+        eq(httpsForm("http://example.com/a%2Fb%20c?u=http%3A%2F%2Fx%2F&q=a+b"), "https://example.com/a%2Fb%20c?u=http%3A%2F%2Fx%2F&q=a+b", "https: encoding preserved");
+        eq(httpsForm("http://[::1]/a"), null, "https: IPv6 literal left alone");
+        eq(httpsForm("HTTP://Example.COM/A"), "https://example.com/A", "https: scheme and host case normalized, path kept");
+        eq(httpsForm("http://example.com"), "https://example.com/", "https: no path");
+        eq(httpsForm("http://example.com:8080/a"), null, "https: odd port left alone");
+        eq(httpsForm("http://192.168.1.10/a"), null, "https: IP literal left alone");
+        eq(httpsForm("http://printer.local/a"), null, "https: .local left alone");
+        eq(httpsForm("http://localhost/a"), null, "https: localhost left alone");
+        eq(httpsForm("https://example.com/a"), null, "https: already https");
 
         UpgradeChain ok = new UpgradeChain("http://upgrade-ok.example/a.jpg", "GET", null);
         new HttpsUpgradeInterceptor().intercept(ok);
