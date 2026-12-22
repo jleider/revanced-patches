@@ -92,7 +92,9 @@ class FreeRegisterProvider internal constructor(
         if (freeRegisters.isEmpty()) {
             throw IllegalStateException("No free registers available")
         }
-        val register = freeRegisters.removeFirst()
+        // removeAt(0), not removeFirst(): compiled against JDK 21, removeFirst() binds to
+        // java.util.List.removeFirst(), which throws NoSuchMethodError on Java 17 and older.
+        val register = freeRegisters.removeAt(0)
         allocatedFreeRegisters.add(register)
         return register
     }

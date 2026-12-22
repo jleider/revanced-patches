@@ -28,6 +28,6 @@ internal fun ClassDef.getJsonInputStreamMethod() = firstMethodDeclaratively {
     }
 }
 
-internal val BytecodePatchContext.loganSquareClassDef by gettingFirstImmutableClassDef {
+internal val BytecodePatchContext.loganSquareClassDef by gettingFirstImmutableClassDefOrNull {
     type.endsWith("LoganSquare;")
 }
