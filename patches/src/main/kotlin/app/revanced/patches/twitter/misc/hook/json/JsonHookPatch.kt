@@ -52,8 +52,9 @@ val jsonHookPatch = bytecodePatch(
         jsonHookPatchMethodMatch.methodOrNull
             ?: throw PatchException("Unexpected extension.")
 
+        // Newer versions don't use LoganSquare, their responses are hooked by customNetworkInterceptor.
         val jsonFactoryClassDef =
-            loganSquareClassDef // Conveniently find the type to hook a method in, via a named field.
+            (loganSquareClassDef ?: return@apply) // Conveniently find the type to hook a method in, via a named field.
                 .fields
                 .firstOrNull { it.name == "JSON_FACTORY" }
                 ?.type

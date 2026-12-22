@@ -18,8 +18,7 @@ private const val EXTENSION_CLASS_DESCRIPTOR = "Lapp/revanced/extension/syncforr
 
 @Suppress("unused")
 val fixLoadingMoreCommentsPatch = bytecodePatch(
-    name = "Fix loading more comments",
-    description = "Fixes loading more comments.",
+    name = "Fix loading more comments"
 ) {
     dependsOn(sharedExtensionPatch)
 
