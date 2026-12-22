@@ -1,18 +1,16 @@
 package app.revanced.patches.reddit.customclients.sync.syncforreddit.fix.morecomments
 
 import app.revanced.patcher.extensions.addInstructions
+import app.revanced.patcher.extensions.fieldReference
 import app.revanced.patcher.extensions.getInstruction
-import app.revanced.patcher.patch.PatchException
+import app.revanced.patcher.extensions.methodReference
 import app.revanced.patcher.patch.bytecodePatch
 import app.revanced.patches.reddit.customclients.sync.syncforreddit.extension.sharedExtensionPatch
-import app.revanced.util.getReference
-import app.revanced.util.indexOfFirstInstructionOrThrow
+import com.android.tools.smali.dexlib2.AccessFlags
 import com.android.tools.smali.dexlib2.Opcode
+import com.android.tools.smali.dexlib2.iface.Method
 import com.android.tools.smali.dexlib2.iface.instruction.FiveRegisterInstruction
 import com.android.tools.smali.dexlib2.iface.instruction.OneRegisterInstruction
-import com.android.tools.smali.dexlib2.iface.reference.FieldReference
-import com.android.tools.smali.dexlib2.iface.reference.MethodReference
-import com.android.tools.smali.dexlib2.iface.reference.StringReference
 
 private const val EXTENSION_CLASS_DESCRIPTOR = "Lapp/revanced/extension/syncforreddit/FixMoreCommentsPatch;"
 
@@ -29,43 +27,21 @@ val fixLoadingMoreCommentsPatch = bytecodePatch(
     )
 
     apply {
-        // Resolve obfuscated Post getters and the request's params field from stable anchors
-        // (column names in AutoValue_Post's serializer, RedditRequest.getParams) instead of names.
-        fun getterFor(column: String): MethodReference {
-            val serializer = serializePostMethodMatch.method
-            val instructions = serializer.implementation!!.instructions.toList()
-            val key = instructions.indexOfFirst {
-                it.getReference<StringReference>()?.string == column
-            }
-            if (key < 0) throw PatchException("Column $column not found in Post serializer")
-            return (key - 1 downTo 0).firstNotNullOfOrNull { i ->
-                instructions[i].getReference<MethodReference>()
-                    ?.takeIf { it.parameterTypes.isEmpty() && it.returnType == "Ljava/lang/String;" }
-            } ?: throw PatchException("Getter for $column not found")
-        }
-        val childrenGetter = getterFor("commentMoreIds")
-        val parentGetter = getterFor("parent_id")
-        val paramsField = getRequestParamsMethodMatch.method.implementation!!.instructions.firstNotNullOfOrNull {
-            if (it.opcode == Opcode.IGET_OBJECT) it.getReference<FieldReference>()!! else null
-        } ?: throw PatchException("RedditRequest params field not found")
+        // Resolve the obfuscated names from stable anchors instead.
+        val parentGetter = getParentIdReference
+        val paramsField = getRequestParamsMethodMatch.let { it.method.getInstruction(it[0]).fieldReference!! }
 
         // v7 is not yet assigned in V(Post), .locals 12. p1 is still the more
         // Post here. Preserve its parent alongside children in the GET-only map.
         // Tripwire: the free-register analysis below assumes these exact frame sizes.
-        fun com.android.tools.smali.dexlib2.iface.Method.locals() =
-            implementation!!.registerCount - parameterTypes.size -
-                (if (com.android.tools.smali.dexlib2.AccessFlags.STATIC.isSet(accessFlags)) 0 else 1)
+        fun Method.locals() = implementation!!.registerCount - parameterTypes.size -
+            (if (AccessFlags.STATIC.isSet(accessFlags)) 0 else 1)
 
+        val loadMoreCommentsMethodMatch = getLoadMoreCommentsMethodMatch(getCommentMoreIdsReference)
         loadMoreCommentsMethodMatch.method.apply {
             check(locals() == 12) { "CommentsPresenterImpl more-loader frame changed (${locals()} locals)" }
-            val index = indexOfFirstInstructionOrThrow {
-                opcode == Opcode.INVOKE_VIRTUAL &&
-                    getReference<MethodReference>()!!.let { reference ->
-                        reference.name == childrenGetter.name && reference.parameterTypes.isEmpty() &&
-                            reference.returnType == "Ljava/lang/String;"
-                    }
-            }
-            val postClass = getInstruction(index).getReference<MethodReference>()!!.definingClass
+            val index = loadMoreCommentsMethodMatch[1]
+            val postClass = getInstruction(index).methodReference!!.definingClass
             val result = getInstruction<OneRegisterInstruction>(index + 1).registerA
             addInstructions(
                 index + 2,
@@ -81,15 +57,7 @@ val fixLoadingMoreCommentsPatch = bytecodePatch(
             check(locals() == 9) { "OAuthCommentsMoreRequest constructor frame changed (${locals()} locals)" }
             // .locals 9: v0/v1/v2 are scratch until the super arguments are set;
             // v3 is the URL. The original const/4 v2,1 precedes these moves.
-            val superIndex = indexOfFirstInstructionOrThrow {
-                opcode == Opcode.INVOKE_DIRECT_RANGE &&
-                    getReference<MethodReference>()!!.let { reference ->
-                        reference.name == "<init>" && reference.definingClass != "Ljava/lang/StringBuilder;"
-                    }
-            }
-            val methodIndex = (0 until superIndex).last {
-                getInstruction(it).opcode == Opcode.CONST_4
-            }
+            val methodIndex = moreRequestConstructorMethodMatch[1]
             addInstructions(
                 methodIndex + 1,
                 """
@@ -109,13 +77,7 @@ val fixLoadingMoreCommentsPatch = bytecodePatch(
             }) { "Parser no longer starts with move-object/from16 v1, p0" }
             // .locals 18: v7 is unused until the iteration. v1 already holds
             // this (p0 is too high for a non-range invoke). Keep all live locals.
-            val index = indexOfFirstInstructionOrThrow {
-                opcode == Opcode.INVOKE_DIRECT &&
-                    getReference<MethodReference>()!!.let { reference ->
-                        reference.definingClass == "Ljava/lang/String;" && reference.name == "<init>" &&
-                            reference.parameterTypes.map(CharSequence::toString) == listOf("[B")
-                    }
-            }
+            val index = parseMoreCommentsMethodMatch[0]
             val stringRegister = getInstruction<FiveRegisterInstruction>(index).registerC
             addInstructions(
                 index + 1,
